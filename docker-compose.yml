@@ -1,0 +1,11 @@
+services:
+  pcd-copilot:
+    image: pcd-copilot:latest
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./pcd-data:/app/data
+    environment:
+      - APP_SECRET=${APP_SECRET:-change-me-in-production}
+    restart: unless-stopped
