@@ -5,12 +5,13 @@ import { useToolRounds } from '@/hooks/use-tool-rounds'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction, CardFooter } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle, CardAction, CardFooter } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import Link from 'next/link'
-import { ChevronLeft, KeyRound, Server, Bell, Mail, SlidersHorizontal, Trash2, Upload, CheckCircle2, XCircle, Send } from 'lucide-react'
-
-// ─── Types ───────────────────────────────────────────────────────────────────
+import {
+  ChevronLeft, ChevronDown, KeyRound, Bell, Mail, SlidersHorizontal,
+  Trash2, Upload, CheckCircle2, XCircle, Send,
+} from 'lucide-react'
 
 type SSHKeyRow = { id: string; name: string; created_at: number }
 type SlackFields = { webhookUrl: string; enabled: boolean }
@@ -20,7 +21,7 @@ type EmailFields = {
 }
 type StatusState = { msg: string; ok: boolean } | null
 
-// ─── Sub-components ──────────────────────────────────────────────────────────
+// ─── Shared primitives ────────────────────────────────────────────────────────
 
 function SectionLabel({ icon: Icon, children }: { icon: React.ElementType; children: React.ReactNode }) {
   return (
@@ -48,10 +49,10 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
       type="button"
       role="switch"
       aria-checked={checked}
-      onClick={() => onChange(!checked)}
+      onClick={(e) => { e.stopPropagation(); onChange(!checked) }}
       className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${checked ? 'bg-primary' : 'bg-input'}`}
     >
-      <span className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-background shadow-md ring-0 transition-transform ${checked ? 'translate-x-4' : 'translate-x-0'}`} />
+      <span className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-background shadow-md transition-transform ${checked ? 'translate-x-4' : 'translate-x-0'}`} />
     </button>
   )
 }
@@ -66,12 +67,73 @@ function FormRow({ label, hint, children }: { label: string; hint?: string; chil
   )
 }
 
-// ─── Page ────────────────────────────────────────────────────────────────────
+// Collapsible card — header is always visible, content only when open
+function ExpandableCard({
+  open, onToggle, title, summary, summaryOk, action, footer, children,
+}: {
+  open: boolean
+  onToggle: () => void
+  title: string
+  summary: string
+  summaryOk?: boolean
+  action?: React.ReactNode
+  footer?: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <Card>
+      <button
+        type="button"
+        onClick={onToggle}
+        className="w-full text-left"
+      >
+        <CardHeader className="py-3">
+          <div className="flex items-center justify-between gap-3 w-full">
+            <div className="min-w-0">
+              <p className="text-sm font-medium leading-none">{title}</p>
+              {!open && (
+                <p className={`text-xs mt-1 truncate ${summaryOk ? 'text-muted-foreground' : 'text-muted-foreground/60'}`}>
+                  {summaryOk !== undefined && (
+                    <span className={`mr-1 ${summaryOk ? 'text-green-500' : 'text-muted-foreground/40'}`}>
+                      {summaryOk ? '●' : '○'}
+                    </span>
+                  )}
+                  {summary}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {action}
+              <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+            </div>
+          </div>
+        </CardHeader>
+      </button>
+
+      {open && (
+        <>
+          <Separator />
+          <CardContent className="pt-4">{children}</CardContent>
+          {footer && <>{footer}</>}
+        </>
+      )}
+    </Card>
+  )
+}
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
   const { claudeKey, setClaudeKey } = useClaudeKey()
   const { toolRounds, setToolRounds } = useToolRounds()
-  const [showAdvanced, setShowAdvanced] = useState(false)
+
+  // Expand state — all collapsed by default
+  const [openClaude, setOpenClaude] = useState(false)
+  const [openSsh, setOpenSsh] = useState(false)
+  const [openSlack, setOpenSlack] = useState(false)
+  const [openEmail, setOpenEmail] = useState(false)
+  const [openAdvanced, setOpenAdvanced] = useState(false)
+
   const [keyInput, setKeyInput] = useState('')
   const [claudeStatus, setClaudeStatus] = useState<StatusState>(null)
 
@@ -113,6 +175,7 @@ export default function SettingsPage() {
   const saveClaudeKey = () => {
     setClaudeKey(keyInput)
     flash(setClaudeStatus, 'Saved', true)
+    setTimeout(() => setOpenClaude(false), 1200)
   }
 
   const uploadKey = async () => {
@@ -125,8 +188,7 @@ export default function SettingsPage() {
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
-        flash(setSshStatus, err.error ?? 'Save failed', false)
-        return
+        flash(setSshStatus, err.error ?? 'Save failed', false); return
       }
       const updated = await fetch('/api/keys').then((r) => r.json())
       setSshKeys(updated)
@@ -147,8 +209,7 @@ export default function SettingsPage() {
   }
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+    const file = e.target.files?.[0]; if (!file) return
     const reader = new FileReader()
     reader.onload = (ev) => setKeyContent(ev.target?.result as string)
     reader.readAsText(file)
@@ -161,6 +222,7 @@ export default function SettingsPage() {
       body: JSON.stringify({ type: 'slack', ...slack }),
     })
     flash(setSlackStatus, res.ok ? 'Saved' : 'Save failed', res.ok)
+    if (res.ok) setTimeout(() => setOpenSlack(false), 1200)
   }
 
   const testSlack = async () => {
@@ -184,6 +246,7 @@ export default function SettingsPage() {
       if (email.smtpPass) setEmailPassConfigured(true)
       setEmail((p) => ({ ...p, smtpPass: '' }))
       flash(setEmailStatus, 'Saved', true)
+      setTimeout(() => setOpenEmail(false), 1200)
     } else {
       flash(setEmailStatus, data.error ?? 'Save failed', false)
     }
@@ -200,6 +263,13 @@ export default function SettingsPage() {
     setEmailTesting(false)
   }
 
+  // Summaries shown in collapsed state
+  const claudeSummary = claudeKey ? 'Key configured' : 'Not configured'
+  const sshSummary = sshKeys.length > 0 ? `${sshKeys.length} key${sshKeys.length > 1 ? 's' : ''} saved` : 'No keys saved'
+  const slackSummary = slack.webhookUrl ? (slack.enabled ? 'Enabled' : 'Configured, notifications off') : 'Not configured'
+  const emailSummary = email.smtpHost ? (email.enabled ? `Enabled · ${email.smtpHost}` : `Configured, notifications off`) : 'Not configured'
+  const advancedSummary = `Max ${toolRounds} tool rounds`
+
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-2xl mx-auto px-6 py-8 space-y-8">
@@ -213,56 +283,91 @@ export default function SettingsPage() {
           <p className="text-sm text-muted-foreground mt-1">Manage API keys, SSH credentials, and alert notifications.</p>
         </div>
 
-        {/* ── Authentication ─────────────────────────────────────────── */}
-        <div className="space-y-4">
+        {/* ── Authentication ──────────────────────────────────────────── */}
+        <div className="space-y-3">
           <SectionLabel icon={KeyRound}>Authentication</SectionLabel>
 
-          {/* Claude API key */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Claude API Key</CardTitle>
-              <CardDescription>Powers the AI diagnostics. Stored in your browser only — never sent to the server.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex gap-2">
-                <Input
-                  type="password"
-                  placeholder="sk-ant-api03-..."
-                  value={keyInput || claudeKey}
-                  onChange={(e) => setKeyInput(e.target.value)}
-                  className="flex-1 font-mono text-sm"
-                />
-              </div>
-            </CardContent>
-            <CardFooter className="justify-between">
-              <div className="flex items-center gap-3">
-                <Button size="sm" onClick={saveClaudeKey} disabled={!keyInput}>Save key</Button>
-                <StatusBadge status={claudeStatus} />
-              </div>
-              {claudeKey && (
-                <span className="text-xs text-muted-foreground flex items-center gap-1">
-                  <CheckCircle2 className="h-3 w-3 text-green-500" />Key configured
-                </span>
-              )}
-            </CardFooter>
-          </Card>
+          {/* Claude API Key */}
+          <ExpandableCard
+            open={openClaude}
+            onToggle={() => setOpenClaude((v) => !v)}
+            title="Claude API Key"
+            summary={claudeSummary}
+            summaryOk={!!claudeKey}
+            footer={
+              <CardFooter className="justify-between">
+                <div className="flex items-center gap-3">
+                  <Button size="sm" onClick={saveClaudeKey} disabled={!keyInput}>Save key</Button>
+                  <StatusBadge status={claudeStatus} />
+                </div>
+                {claudeKey && (
+                  <span className="text-xs text-muted-foreground flex items-center gap-1">
+                    <CheckCircle2 className="h-3 w-3 text-green-500" />Configured
+                  </span>
+                )}
+              </CardFooter>
+            }
+          >
+            <div className="space-y-1.5">
+              <p className="text-xs text-muted-foreground mb-3">Powers the AI diagnostics. Stored in your browser only — never sent to the server.</p>
+              <Input
+                type="password"
+                placeholder="sk-ant-api03-..."
+                value={keyInput || claudeKey}
+                onChange={(e) => setKeyInput(e.target.value)}
+                className="font-mono text-sm"
+              />
+            </div>
+          </ExpandableCard>
 
           {/* SSH Keys */}
-          <Card>
-            <CardHeader>
-              <CardTitle>SSH Keys</CardTitle>
-              <CardDescription>Keys are AES-256 encrypted at rest. Used for cluster SSH access.</CardDescription>
-              <CardAction>
-                <Button size="sm" variant="outline" onClick={() => setShowAddKey((v) => !v)}>
-                  {showAddKey ? 'Cancel' : '+ Add key'}
-                </Button>
-              </CardAction>
-            </CardHeader>
+          <ExpandableCard
+            open={openSsh}
+            onToggle={() => setOpenSsh((v) => !v)}
+            title="SSH Keys"
+            summary={sshSummary}
+            summaryOk={sshKeys.length > 0}
+            footer={
+              showAddKey ? (
+                <CardFooter className="justify-between">
+                  <div className="flex items-center gap-3">
+                    <Button size="sm" onClick={uploadKey} disabled={uploading || !keyName || !keyContent}>
+                      {uploading ? 'Saving…' : 'Save key'}
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => { setShowAddKey(false); setKeyName(''); setKeyContent('') }}>Cancel</Button>
+                    <StatusBadge status={sshStatus} />
+                  </div>
+                </CardFooter>
+              ) : sshStatus ? (
+                <CardFooter><StatusBadge status={sshStatus} /></CardFooter>
+              ) : null
+            }
+          >
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">AES-256 encrypted at rest. Used for cluster SSH access.</p>
 
-            {showAddKey && (
-              <>
-                <Separator />
-                <CardContent className="pt-4 space-y-3">
+              {/* Key list */}
+              {sshKeys.length > 0 && (
+                <ul className="space-y-1.5">
+                  {sshKeys.map((k) => (
+                    <li key={k.id} className="flex items-center justify-between rounded-lg px-3 py-2 bg-muted/40 hover:bg-muted/60 transition-colors">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <KeyRound className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                        <span className="text-sm font-medium truncate">{k.name}</span>
+                      </div>
+                      <button onClick={() => deleteKey(k.id)} className="text-muted-foreground hover:text-destructive transition-colors p-1 rounded" aria-label="Delete key">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {/* Add key form */}
+              {!showAddKey ? (
+                <Button size="sm" variant="outline" onClick={() => setShowAddKey(true)}>+ Add key</Button>
+              ) : (
+                <div className="space-y-3 pt-1 border-t">
                   <FormRow label="Key name">
                     <Input placeholder="production-cluster" value={keyName} onChange={(e) => setKeyName(e.target.value)} />
                   </FormRow>
@@ -274,110 +379,72 @@ export default function SettingsPage() {
                       onChange={(e) => setKeyContent(e.target.value)}
                     />
                   </FormRow>
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
-                  >
+                  <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors">
                     <Upload className="h-3.5 w-3.5" />Upload from file
                   </button>
                   <input ref={fileRef} type="file" accept=".pem,.key,*" onChange={handleFileUpload} className="hidden" />
                   {keyContent && <p className="text-xs text-muted-foreground">{keyContent.length} characters loaded</p>}
-                </CardContent>
-              </>
-            )}
-
-            {(sshKeys.length > 0 || showAddKey) && <Separator />}
-
-            {sshKeys.length > 0 && (
-              <CardContent className="pt-3">
-                <ul className="space-y-1.5">
-                  {sshKeys.map((k) => (
-                    <li key={k.id} className="flex items-center justify-between rounded-lg px-3 py-2 bg-muted/40 hover:bg-muted/60 transition-colors">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <KeyRound className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                        <span className="text-sm font-medium truncate">{k.name}</span>
-                      </div>
-                      <button
-                        onClick={() => deleteKey(k.id)}
-                        className="text-muted-foreground hover:text-destructive transition-colors p-1 rounded"
-                        aria-label="Delete key"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            )}
-
-            {showAddKey && (
-              <CardFooter className="justify-between">
-                <div className="flex items-center gap-3">
-                  <Button size="sm" onClick={uploadKey} disabled={uploading || !keyName || !keyContent}>
-                    {uploading ? 'Saving…' : 'Save key'}
-                  </Button>
-                  <StatusBadge status={sshStatus} />
                 </div>
-              </CardFooter>
-            )}
-            {!showAddKey && sshKeys.length === 0 && (
-              <CardContent>
-                <p className="text-sm text-muted-foreground">No keys saved yet.</p>
-              </CardContent>
-            )}
-            {!showAddKey && sshStatus && (
-              <CardFooter>
-                <StatusBadge status={sshStatus} />
-              </CardFooter>
-            )}
-          </Card>
+              )}
+            </div>
+          </ExpandableCard>
         </div>
 
-        {/* ── Notifications ──────────────────────────────────────────── */}
-        <div className="space-y-4">
+        {/* ── Notifications ───────────────────────────────────────────── */}
+        <div className="space-y-3">
           <SectionLabel icon={Bell}>Notifications</SectionLabel>
 
           {/* Slack */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Slack</CardTitle>
-              <CardDescription>Post alerts to a channel via incoming webhook when a new incident fires.</CardDescription>
-              <CardAction>
-                <Toggle checked={slack.enabled} onChange={(v) => setSlack((p) => ({ ...p, enabled: v }))} />
-              </CardAction>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <FormRow label="Webhook URL" hint="Create one in your Slack app under Incoming Webhooks.">
-                <Input
-                  placeholder="https://hooks.slack.com/services/T.../B.../..."
-                  value={slack.webhookUrl}
-                  onChange={(e) => setSlack((p) => ({ ...p, webhookUrl: e.target.value }))}
-                  className="font-mono text-sm"
-                />
-              </FormRow>
-            </CardContent>
-            <CardFooter className="justify-between">
-              <div className="flex items-center gap-2">
-                <Button size="sm" onClick={saveSlack}>Save</Button>
-                <Button size="sm" variant="outline" disabled={slackTesting || !slack.webhookUrl} onClick={testSlack}>
-                  <Send className="h-3.5 w-3.5" />{slackTesting ? 'Sending…' : 'Send test'}
-                </Button>
-              </div>
-              <StatusBadge status={slackStatus} />
-            </CardFooter>
-          </Card>
+          <ExpandableCard
+            open={openSlack}
+            onToggle={() => setOpenSlack((v) => !v)}
+            title="Slack"
+            summary={slackSummary}
+            summaryOk={!!(slack.webhookUrl && slack.enabled)}
+            action={<Toggle checked={slack.enabled} onChange={(v) => setSlack((p) => ({ ...p, enabled: v }))} />}
+            footer={
+              <CardFooter className="justify-between">
+                <div className="flex items-center gap-2">
+                  <Button size="sm" onClick={saveSlack}>Save</Button>
+                  <Button size="sm" variant="outline" disabled={slackTesting || !slack.webhookUrl} onClick={testSlack}>
+                    <Send className="h-3.5 w-3.5" />{slackTesting ? 'Sending…' : 'Send test'}
+                  </Button>
+                </div>
+                <StatusBadge status={slackStatus} />
+              </CardFooter>
+            }
+          >
+            <FormRow label="Webhook URL" hint="Create one in your Slack app under Incoming Webhooks.">
+              <Input
+                placeholder="https://hooks.slack.com/services/T.../B.../..."
+                value={slack.webhookUrl}
+                onChange={(e) => setSlack((p) => ({ ...p, webhookUrl: e.target.value }))}
+                className="font-mono text-sm"
+              />
+            </FormRow>
+          </ExpandableCard>
 
           {/* Email */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Email</CardTitle>
-              <CardDescription>Send alert emails via your SMTP server when a new incident fires.</CardDescription>
-              <CardAction>
-                <Toggle checked={email.enabled} onChange={(v) => setEmail((p) => ({ ...p, enabled: v }))} />
-              </CardAction>
-            </CardHeader>
-            <CardContent className="space-y-4">
+          <ExpandableCard
+            open={openEmail}
+            onToggle={() => setOpenEmail((v) => !v)}
+            title="Email"
+            summary={emailSummary}
+            summaryOk={!!(email.smtpHost && email.enabled)}
+            action={<Toggle checked={email.enabled} onChange={(v) => setEmail((p) => ({ ...p, enabled: v }))} />}
+            footer={
+              <CardFooter className="justify-between">
+                <div className="flex items-center gap-2">
+                  <Button size="sm" onClick={saveEmail}>Save</Button>
+                  <Button size="sm" variant="outline" disabled={emailTesting || !email.smtpHost} onClick={testEmail}>
+                    <Send className="h-3.5 w-3.5" />{emailTesting ? 'Sending…' : 'Send test'}
+                  </Button>
+                </div>
+                <StatusBadge status={emailStatus} />
+              </CardFooter>
+            }
+          >
+            <div className="space-y-4">
               <div className="grid grid-cols-[1fr_100px] gap-3">
                 <FormRow label="SMTP Host">
                   <Input placeholder="smtp.gmail.com" value={email.smtpHost} onChange={(e) => setEmail((p) => ({ ...p, smtpHost: e.target.value }))} />
@@ -391,12 +458,7 @@ export default function SettingsPage() {
                   <Input placeholder="you@example.com" value={email.smtpUser} onChange={(e) => setEmail((p) => ({ ...p, smtpUser: e.target.value }))} />
                 </FormRow>
                 <FormRow label={emailPassConfigured && !email.smtpPass ? 'Password · configured' : 'Password'}>
-                  <Input
-                    type="password"
-                    placeholder={emailPassConfigured && !email.smtpPass ? '••••••••' : 'app password'}
-                    value={email.smtpPass}
-                    onChange={(e) => setEmail((p) => ({ ...p, smtpPass: e.target.value }))}
-                  />
+                  <Input type="password" placeholder={emailPassConfigured && !email.smtpPass ? '••••••••' : 'app password'} value={email.smtpPass} onChange={(e) => setEmail((p) => ({ ...p, smtpPass: e.target.value }))} />
                 </FormRow>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -407,55 +469,35 @@ export default function SettingsPage() {
                   <Input placeholder="ops@example.com" value={email.to} onChange={(e) => setEmail((p) => ({ ...p, to: e.target.value }))} />
                 </FormRow>
               </div>
-            </CardContent>
-            <CardFooter className="justify-between">
-              <div className="flex items-center gap-2">
-                <Button size="sm" onClick={saveEmail}>Save</Button>
-                <Button size="sm" variant="outline" disabled={emailTesting || !email.smtpHost} onClick={testEmail}>
-                  <Send className="h-3.5 w-3.5" />{emailTesting ? 'Sending…' : 'Send test'}
-                </Button>
-              </div>
-              <StatusBadge status={emailStatus} />
-            </CardFooter>
-          </Card>
+            </div>
+          </ExpandableCard>
         </div>
 
-        {/* ── Advanced ───────────────────────────────────────────────── */}
-        <div className="space-y-4">
-          <button
-            onClick={() => setShowAdvanced((v) => !v)}
-            className="flex items-center gap-2 group"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="text-xs font-semibold uppercase tracking-widest text-muted-foreground group-hover:text-foreground transition-colors">Advanced</span>
-            <Separator className="flex-1" />
-            <span className="text-xs text-muted-foreground">{showAdvanced ? '▾' : '▸'}</span>
-          </button>
+        {/* ── Advanced ────────────────────────────────────────────────── */}
+        <div className="space-y-3">
+          <SectionLabel icon={SlidersHorizontal}>Advanced</SectionLabel>
 
-          {showAdvanced && (
-            <Card>
-              <CardHeader>
-                <CardTitle>AI Diagnostics</CardTitle>
-                <CardDescription>Controls how many SSH commands the AI can run per question before stopping.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium">Max tool rounds</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Range: 1–30</p>
-                  </div>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={toolRounds}
-                    onChange={(e) => setToolRounds(parseInt(e.target.value, 10))}
-                    className="w-20 text-center"
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          )}
+          <ExpandableCard
+            open={openAdvanced}
+            onToggle={() => setOpenAdvanced((v) => !v)}
+            title="AI Diagnostics"
+            summary={advancedSummary}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium">Max tool rounds</p>
+                <p className="text-xs text-muted-foreground mt-0.5">How many SSH commands the AI can run per question (1–30)</p>
+              </div>
+              <Input
+                type="number"
+                min={1}
+                max={30}
+                value={toolRounds}
+                onChange={(e) => setToolRounds(parseInt(e.target.value, 10))}
+                className="w-20 text-center"
+              />
+            </div>
+          </ExpandableCard>
         </div>
 
       </div>
