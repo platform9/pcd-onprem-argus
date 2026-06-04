@@ -26,11 +26,10 @@ cd pcd-onprem-argus
 cp .env.local.example .env.local
 ```
 
-Open `.env.local` and set `APP_SECRET` to any long random string — this is used to encrypt your SSH keys and credentials at rest:
+Generate a secure secret and write it into `.env.local` — this is used to encrypt your SSH keys and credentials at rest:
 
 ```bash
-# .env.local
-APP_SECRET=some-long-random-string-change-this
+echo "APP_SECRET=$(openssl rand -hex 32)" >> .env.local
 ```
 
 **2. Start**
@@ -63,11 +62,11 @@ cd pcd-onprem-argus
 cp .env.local.example .env.local
 ```
 
-**2. Set your secret and start**
+**2. Generate a secret and start**
 
 ```bash
-# Edit .env.local and set APP_SECRET
-nano .env.local
+# Generate a secure random secret and write it directly into .env.local
+echo "APP_SECRET=$(openssl rand -hex 32)" >> .env.local
 
 docker compose up -d
 ```
