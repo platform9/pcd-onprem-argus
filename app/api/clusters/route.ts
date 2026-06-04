@@ -8,7 +8,13 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const { name, ip, sshUser, sshKeyId } = await req.json()
+  let body: { name?: unknown; ip?: unknown; sshUser?: unknown; sshKeyId?: unknown }
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+  }
+  const { name, ip, sshUser, sshKeyId } = body
   if (!name || !ip || !sshKeyId) {
     return NextResponse.json({ error: 'name, ip, and sshKeyId required' }, { status: 400 })
   }

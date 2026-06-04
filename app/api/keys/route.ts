@@ -14,8 +14,14 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const { name, privateKey } = await req.json()
-  if (!name || !privateKey) {
+  let body: { name?: unknown; privateKey?: unknown }
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+  }
+  const { name, privateKey } = body
+  if (typeof name !== 'string' || !name || typeof privateKey !== 'string' || !privateKey) {
     return NextResponse.json({ error: 'name and privateKey required' }, { status: 400 })
   }
   const id = randomUUID()
