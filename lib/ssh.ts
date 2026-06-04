@@ -65,5 +65,7 @@ export const ALLOWED_EXEC_PREFIXES = [
 ]
 
 export function isCommandAllowed(command: string): boolean {
+  // Reject any command containing shell metacharacters that could enable injection
+  if (/[;&|`$(){}]/.test(command)) return false
   return ALLOWED_EXEC_PREFIXES.some((prefix) => command.startsWith(prefix))
 }

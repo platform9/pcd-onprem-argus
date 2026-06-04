@@ -21,6 +21,9 @@ export function encrypt(plaintext: string, secret: string): string {
 export function decrypt(ciphertext: string, secret: string): string {
   const key = deriveKey(secret)
   const buf = Buffer.from(ciphertext, 'base64')
+  if (buf.length < IV_LENGTH + TAG_LENGTH + 1) {
+    throw new Error('Invalid ciphertext: too short')
+  }
   const iv = buf.subarray(0, IV_LENGTH)
   const tag = buf.subarray(IV_LENGTH, IV_LENGTH + TAG_LENGTH)
   const encrypted = buf.subarray(IV_LENGTH + TAG_LENGTH)
