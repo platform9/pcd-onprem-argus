@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { detectAlerts } from '../alerts'
-import type { NodeStatus, PodStatus } from '@/types'
+import { detectAlerts, deriveEntity } from '../alerts'
+import type { Alert, NodeStatus, PodStatus } from '@/types'
 
 const healthyNode: NodeStatus = { name: '10.0.0.1', ready: true, roles: ['master'] }
 const unhealthyNode: NodeStatus = { name: '10.0.0.2', ready: false, roles: ['master'] }
@@ -43,5 +43,55 @@ describe('detectAlerts', () => {
     const alerts = detectAlerts([healthyNode], [pendingPod], 'Ready', 'clusterId')
     expect(alerts.some((a) => a.type === 'POD_NOT_READY')).toBe(true)
     expect(alerts.find((a) => a.type === 'POD_NOT_READY')?.severity).toBe('orange')
+  })
+})
+
+describe('deriveEntity', () => {
+  it('extracts node entity from NODE_NOT_READY alert', () => {
+    const alert: Alert = {
+      id: '1', type: 'NODE_NOT_READY', severity: 'red',
+      message: 'Node 10.0.0.1 is Not Ready', detectedAt: 0,
+    }
+    expect(deriveEntity(alert)).toBe('node:10.0.0.1')
+  })
+
+  it('extracts node entity from HIGH_MEMORY alert', () => {
+    const alert: Alert = {
+      id: '1', type: 'HIGH_MEMORY', severity: 'orange',
+      message: 'Node 10.0.0.3 memory usage is 90% (threshold: 85%)', detectedAt: 0,
+    }
+    expect(deriveEntity(alert)).toBe('node:10.0.0.3')
+  })
+
+  it('extracts pod entity from CLBO alert', () => {
+    const alert: Alert = {
+      id: '1', type: 'CLBO', severity: 'red',
+      message: 'Pod resmgr-xyz in pnq is CrashLoopBackOff (restarts: 12)', detectedAt: 0,
+    }
+    expect(deriveEntity(alert)).toBe('pod:resmgr-xyz')
+  })
+
+  it('extracts pod entity from POD_NOT_READY alert', () => {
+    const alert: Alert = {
+      id: '1', type: 'POD_NOT_READY', severity: 'orange',
+      message: 'Pod glance-abc in pnq is Pending', detectedAt: 0,
+    }
+    expect(deriveEntity(alert)).toBe('pod:glance-abc')
+  })
+
+  it('extracts pod entity from VAULT_TOKEN_ISSUE alert', () => {
+    const alert: Alert = {
+      id: '1', type: 'VAULT_TOKEN_ISSUE', severity: 'red',
+      message: 'vouch pod vouch-xxx-yyy is CrashLoopBackOff — Vault admin_token may have expired (PCD-7454). Check vault pod logs and renew the token.', detectedAt: 0,
+    }
+    expect(deriveEntity(alert)).toBe('pod:vouch-xxx-yyy')
+  })
+
+  it('returns region:default for REGION_NOT_READY alert', () => {
+    const alert: Alert = {
+      id: '1', type: 'REGION_NOT_READY', severity: 'red',
+      message: 'PCD region is not fully ready — check airctl status', detectedAt: 0,
+    }
+    expect(deriveEntity(alert)).toBe('region:default')
   })
 })

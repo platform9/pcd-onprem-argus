@@ -1,13 +1,17 @@
 import { NextRequest } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
+import db from '@/lib/db'
+import { decrypt } from '@/lib/crypto'
+import { runSingleCommand, isCommandAllowed, normalizeCommand } from '@/lib/ssh'
 import type { ClusterSnapshot } from '@/types'
 
-const PCD_SYSTEM_PROMPT = `You are PCD Cluster Copilot, an AI assistant specialized in diagnosing Platform9 PCD (Private Cloud Director) on-prem Kubernetes clusters.
+const DEFAULT_MAX_TOOL_ROUNDS = 10
+
+const PCD_SYSTEM_PROMPT = `You are PCD Onprem Argus, an AI assistant specialized in diagnosing Platform9 PCD (Private Cloud Director) on-prem Kubernetes clusters.
 
 PCD namespace layout:
 - airctl-1-*-<region>: OpenStack services (Nova, Neutron, Cinder, Glance, Barbican, Designate, Octavia, Placement, OVN, resmgr, hamgr, RabbitMQ, Percona DB)
 - airctl-1-* (infra): Keystone, Dex, OIDC proxy, Vault, Prometheus, Audit
-- airctl-1-*-bork: Internal bork environment
 - pf9-utils: Management plane backup cronjob
 
 Key services:
@@ -26,31 +30,64 @@ Common issues:
 You have access to a run_command tool to fetch additional data from the cluster.
 Always ground your answers in the cluster snapshot and command output — do not speculate.`
 
+function getAppSecret(): string {
+  const s = process.env.APP_SECRET
+  if (!s) throw new Error('APP_SECRET required')
+  return s
+}
+
+type ClusterRow = { id: string; ip: string; ssh_user: string; ssh_key_id: string; node_ips: string }
+type KeyRow = { encrypted_key: string }
+
 export async function POST(req: NextRequest) {
   let messages: Anthropic.MessageParam[]
   let snapshot: ClusterSnapshot
   let claudeApiKey: string
+  let clusterId: string
+  let maxToolRounds: number
+
   try {
-    const body = (await req.json()) as {
-      messages: Anthropic.MessageParam[]
-      snapshot: ClusterSnapshot
-      claudeApiKey: string
-    }
+    const body = await req.json()
     messages = body.messages
     snapshot = body.snapshot
     claudeApiKey = body.claudeApiKey
-    if (!messages || !snapshot || !claudeApiKey) {
-      return new Response(JSON.stringify({ error: 'messages, snapshot, and claudeApiKey required' }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json' },
+    clusterId = body.clusterId
+    maxToolRounds = Math.max(1, Math.min(30, parseInt(body.maxToolRounds, 10) || DEFAULT_MAX_TOOL_ROUNDS))
+    if (!messages || !snapshot || !claudeApiKey || !clusterId) {
+      return new Response(JSON.stringify({ error: 'messages, snapshot, claudeApiKey, and clusterId required' }), {
+        status: 400, headers: { 'Content-Type': 'application/json' },
       })
     }
   } catch {
     return new Response(JSON.stringify({ error: 'Invalid JSON body' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
+      status: 400, headers: { 'Content-Type': 'application/json' },
     })
   }
+
+  const cluster = db.prepare('SELECT * FROM clusters WHERE id = ?').get(clusterId) as ClusterRow | undefined
+  if (!cluster) {
+    return new Response(JSON.stringify({ error: 'Cluster not found' }), {
+      status: 404, headers: { 'Content-Type': 'application/json' },
+    })
+  }
+
+  const keyRow = db.prepare('SELECT encrypted_key FROM ssh_keys WHERE id = ?').get(cluster.ssh_key_id) as KeyRow | undefined
+  if (!keyRow) {
+    return new Response(JSON.stringify({ error: 'SSH key not found' }), {
+      status: 404, headers: { 'Content-Type': 'application/json' },
+    })
+  }
+
+  const privateKey = decrypt(keyRow.encrypted_key, getAppSecret())
+
+  // Node IPs for fallback (try primary first)
+  const nodeIps: string[] = (() => {
+    try {
+      const parsed: string[] = JSON.parse(cluster.node_ips || '[]')
+      if (!parsed.includes(cluster.ip)) parsed.unshift(cluster.ip)
+      return parsed.length ? parsed : [cluster.ip]
+    } catch { return [cluster.ip] }
+  })()
 
   const client = new Anthropic({ apiKey: claudeApiKey })
 
@@ -60,74 +97,102 @@ Current cluster snapshot (${new Date(snapshot.timestamp).toISOString()}):
 - Active alerts: ${snapshot.alerts.length === 0 ? 'None' : snapshot.alerts.map((a) => `[${a.severity.toUpperCase()}] ${a.message}`).join('\n  ')}
 - Total pods: ${snapshot.pods.length} (CrashLoopBackOff: ${snapshot.pods.filter((p) => p.status === 'CrashLoopBackOff').length})
 - airctl status: ${snapshot.airctlStatus.substring(0, 500)}
+${snapshot.usingFallback ? `- WARNING: Running on fallback node ${snapshot.activeNode} — primary node may be down` : ''}
 ${snapshot.connectionError ? `- CONNECTION ERROR: ${snapshot.connectionError}` : ''}
 `
 
-  const tools: Anthropic.Tool[] = [
-    {
-      name: 'run_command',
-      description: 'Run a read-only kubectl or airctl command on the cluster to get more diagnostic data.',
-      input_schema: {
-        type: 'object' as const,
-        properties: {
-          command: {
-            type: 'string',
-            description: 'The command to run. Must start with: "sudo kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml get|logs|describe" or "airctl status|host-status"',
-          },
-          reason: { type: 'string', description: 'Why you need this data' },
+  const tools: Anthropic.Tool[] = [{
+    name: 'run_command',
+    description: 'Run a read-only kubectl or airctl command on the cluster to get more diagnostic data.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        command: {
+          type: 'string',
+          description: 'The command to run on the cluster. Use "sudo kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml <subcommand>" for any kubectl operation (get, logs, describe, top, exec, etc.), or "airctl <subcommand>" for any airctl operation (status, check, gen-support-bundle, --help, etc.). No shell pipes or redirection.',
         },
-        required: ['command', 'reason'],
+        reason: { type: 'string', description: 'Why you need this data' },
       },
+      required: ['command', 'reason'],
     },
-  ]
-
-  const systemWithSnapshot = `${PCD_SYSTEM_PROMPT}\n\n${snapshotContext}`
+  }]
 
   const encoder = new TextEncoder()
+
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (chunk: object) =>
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`))
+      const send = (chunk: object) => {
+        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`)) } catch { /* closed */ }
+      }
 
-      const currentMessages = [...messages]
-
-      const runTurn = async () => {
-        const response = await client.messages.create({
-          model: 'claude-sonnet-4-6',
-          max_tokens: 2048,
-          system: systemWithSnapshot,
-          tools,
-          messages: currentMessages,
-          stream: false,
-        })
-
-        if (response.stop_reason === 'tool_use') {
-          const toolUseBlock = response.content.find((b) => b.type === 'tool_use')
-          if (toolUseBlock && toolUseBlock.type === 'tool_use') {
-            send({ type: 'tool_call', name: toolUseBlock.name, input: toolUseBlock.input })
-            // Signal frontend to execute the command and re-call /api/chat with tool_result appended
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify({ type: 'need_tool_result', toolUseId: toolUseBlock.id, command: (toolUseBlock.input as { command: string }).command })}\n\n`)
-            )
-          } else {
-            send({ type: 'error', message: 'tool_use stop reason but no tool_use block found' })
-          }
-          controller.close()
-          return
+      const runCommandOnCluster = async (command: string): Promise<string> => {
+        const normalized = normalizeCommand(command)
+        for (const ip of nodeIps) {
+          try {
+            const result = await runSingleCommand(ip, cluster.ssh_user, privateKey, normalized)
+            return result.stdout || result.stderr || '(no output)'
+          } catch { /* try next */ }
         }
-
-        // End turn — stream text content
-        for (const block of response.content) {
-          if (block.type === 'text') {
-            send({ type: 'text', text: block.text })
-          }
-        }
-        send({ type: 'done' })
-        controller.close()
+        return 'Error: could not connect to any cluster node'
       }
 
       try {
-        await runTurn()
+        let currentMessages: Anthropic.MessageParam[] = [...messages]
+        let rounds = 0
+
+        while (rounds < maxToolRounds) {
+          rounds++
+
+          const response = await client.messages.create({
+            model: 'claude-sonnet-4-6',
+            max_tokens: 2048,
+            system: `${PCD_SYSTEM_PROMPT}\n\n${snapshotContext}`,
+            tools,
+            messages: currentMessages,
+            stream: false,
+          })
+
+          if (response.stop_reason === 'tool_use') {
+            // Stream any text that came alongside the tool use
+            for (const block of response.content) {
+              if (block.type === 'text' && block.text) send({ type: 'text', text: block.text })
+            }
+
+            const toolBlocks = response.content.filter(
+              (b): b is Anthropic.ToolUseBlock => b.type === 'tool_use'
+            )
+            if (toolBlocks.length === 0) break
+
+            const toolResults: Anthropic.ToolResultBlockParam[] = []
+
+            for (const toolBlock of toolBlocks) {
+              const command = (toolBlock.input as { command: string }).command
+              if (!isCommandAllowed(command)) {
+                toolResults.push({ type: 'tool_result', tool_use_id: toolBlock.id, content: `Error: command not allowed: ${command}` })
+                continue
+              }
+              send({ type: 'tool_call', command, round: rounds })
+              const output = await runCommandOnCluster(command)
+              toolResults.push({ type: 'tool_result', tool_use_id: toolBlock.id, content: output })
+            }
+
+            currentMessages = [
+              ...currentMessages,
+              { role: 'assistant', content: response.content },
+              { role: 'user', content: toolResults },
+            ]
+            continue
+          }
+
+          // End turn — emit text
+          for (const block of response.content) {
+            if (block.type === 'text') send({ type: 'text', text: block.text })
+          }
+          break
+        }
+
+        send({ type: 'done' })
+        controller.close()
       } catch (err) {
         send({ type: 'error', message: err instanceof Error ? err.message : 'Unknown error' })
         controller.close()

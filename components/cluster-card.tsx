@@ -21,7 +21,9 @@ export function ClusterCard({ cluster, onDelete }: Props) {
     <Card className="hover:shadow-md transition-shadow">
       <CardHeader className="flex flex-row items-start justify-between pb-2">
         <CardTitle className="text-lg">{cluster.name}</CardTitle>
-        <Badge variant={BADGE_COLORS[cluster.badge]}>{cluster.badge}</Badge>
+        {cluster.badge !== 'Unknown' && (
+          <Badge variant={BADGE_COLORS[cluster.badge]}>{cluster.badge}</Badge>
+        )}
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground">{cluster.ip}</p>

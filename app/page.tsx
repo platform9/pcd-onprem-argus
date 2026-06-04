@@ -1,11 +1,12 @@
 'use client'
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
+import { Server, Settings, Plus, Activity } from 'lucide-react'
 import { ClusterCard } from '@/components/cluster-card'
 import { AddClusterModal } from '@/components/add-cluster-modal'
+import { Button } from '@/components/ui/button'
 import type { ClusterWithHealth } from '@/types'
 
-// Raw shape returned by GET /api/clusters (SQLite snake_case columns)
 type ClusterRow = {
   id: string
   name: string
@@ -69,33 +70,73 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">PCD Cluster Copilot</h1>
-        <div className="flex gap-2">
-          <Link href="/settings">
-            <button className="text-sm text-muted-foreground underline">Settings</button>
-          </Link>
-          <AddClusterModal sshKeys={sshKeys} onAdd={handleAdd} />
+    <div className="min-h-screen bg-background">
+      {/* Top nav */}
+      <header className="border-b bg-card">
+        <div className="max-w-6xl mx-auto px-6 h-14 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Activity className="h-5 w-5 text-primary" />
+            <div>
+              <span className="font-semibold text-base tracking-tight">PCD Onprem Argus</span>
+              <p className="text-[10px] text-muted-foreground leading-none mt-0.5 tracking-wide italic">Always watching, always thinking</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link href="/settings">
+              <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground">
+                <Settings className="h-4 w-4" />
+                Settings
+              </Button>
+            </Link>
+            <AddClusterModal sshKeys={sshKeys} onAdd={handleAdd} />
+          </div>
         </div>
-      </div>
+      </header>
 
-      {loading ? (
-        <div className="text-center py-20 text-muted-foreground">
-          <p className="text-sm">Loading clusters...</p>
-        </div>
-      ) : clusters.length === 0 ? (
-        <div className="text-center py-20 text-muted-foreground">
-          <p className="text-lg">No clusters yet.</p>
-          <p className="text-sm mt-2">Add a cluster to start monitoring.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {clusters.map((c) => (
-            <ClusterCard key={c.id} cluster={c} onDelete={handleDelete} />
-          ))}
-        </div>
-      )}
+      <main className="max-w-6xl mx-auto px-6 py-8">
+        {loading ? (
+          <div className="flex items-center justify-center h-64 text-muted-foreground text-sm">
+            Loading clusters...
+          </div>
+        ) : clusters.length === 0 ? (
+          <div className="flex flex-col items-center justify-center h-[60vh] gap-6 text-center">
+            <div className="rounded-full bg-muted p-5">
+              <Server className="h-10 w-10 text-muted-foreground" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-xl font-semibold">No clusters connected</h2>
+              <p className="text-sm text-muted-foreground max-w-xs">
+                Add a PCD cluster to start monitoring health and get AI-powered diagnostics.
+              </p>
+            </div>
+            <div className="flex flex-col items-center gap-2">
+              <AddClusterModal sshKeys={sshKeys} onAdd={handleAdd} />
+              {sshKeys.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  No SSH keys yet —{' '}
+                  <Link href="/settings" className="underline underline-offset-2 hover:text-foreground">
+                    add one in Settings
+                  </Link>{' '}
+                  first.
+                </p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-sm font-medium text-muted-foreground uppercase tracking-wide">
+                {clusters.length} cluster{clusters.length !== 1 ? 's' : ''}
+              </h2>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {clusters.map((c) => (
+                <ClusterCard key={c.id} cluster={c} onDelete={handleDelete} />
+              ))}
+            </div>
+          </>
+        )}
+      </main>
     </div>
   )
 }

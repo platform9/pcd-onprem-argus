@@ -15,10 +15,12 @@ export type Cluster = {
 
 export type NodeStatus = {
   name: string
+  ip?: string
   ready: boolean
   roles: string[]
   memoryUsagePercent?: number
   cpuUsageCores?: number
+  cpuUsagePercent?: number
 }
 
 export type PodStatus = {
@@ -28,9 +30,10 @@ export type PodStatus = {
   status: string  // Running | CrashLoopBackOff | Error | Pending | etc.
   restarts: number
   age: string
+  memoryLimitMiB?: number  // sum of container memory limits from spec
 }
 
-export type AlertType = 'CLBO' | 'NODE_NOT_READY' | 'HIGH_MEMORY' | 'REGION_NOT_READY' | 'POD_NOT_READY'
+export type AlertType = 'CLBO' | 'NODE_NOT_READY' | 'HIGH_MEMORY' | 'REGION_NOT_READY' | 'POD_NOT_READY' | 'VAULT_TOKEN_ISSUE' | 'HIGH_CPU' | 'HIGH_DISK' | 'MEMORY_TREND' | 'CPU_TREND' | 'HIGH_POD_MEMORY'
 
 export type Alert = {
   id: string
@@ -38,6 +41,16 @@ export type Alert = {
   severity: 'red' | 'orange'
   message: string
   detectedAt: number
+  firstSeenAt?: number
+}
+
+export type AlertIncident = {
+  id: string
+  type: AlertType
+  entity: string      // "pod:<name>" | "node:<ip>" | "region:default"
+  firedAt: number
+  resolvedAt: number
+  durationMs: number  // resolvedAt - firedAt
 }
 
 export type ClusterSnapshot = {
@@ -47,8 +60,10 @@ export type ClusterSnapshot = {
   pods: PodStatus[]
   alerts: Alert[]
   airctlStatus: string
-  hostStatus: string
+  activeNode?: string
+  usingFallback?: boolean
   connectionError?: string
+  alertHistory: AlertIncident[]
 }
 
 export type HealthBadge = 'Healthy' | 'Degraded' | 'Critical' | 'Unknown'
@@ -56,4 +71,20 @@ export type HealthBadge = 'Healthy' | 'Degraded' | 'Critical' | 'Unknown'
 export type ClusterWithHealth = Cluster & {
   badge: HealthBadge
   lastChecked?: number
+}
+
+export type KubeEvent = {
+  type: string        // "Normal" | "Warning"
+  reason: string
+  message: string
+  count: number
+  lastTimestamp: string  // ISO-8601
+}
+
+export type NodeMetricRow = {
+  nodeName: string
+  timestamp: number
+  memoryPct: number | null
+  cpuPct: number | null
+  diskPct: number | null
 }

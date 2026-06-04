@@ -4,11 +4,44 @@ import type { Alert, NodeStatus, PodStatus } from '@/types'
 const MEMORY_THRESHOLD = 85
 const SKIP_STATUSES = new Set(['Completed', 'Succeeded'])
 
+export function deriveEntity(alert: Alert): string {
+  switch (alert.type) {
+    case 'NODE_NOT_READY':
+    case 'HIGH_MEMORY':
+    case 'HIGH_CPU':
+    case 'HIGH_DISK':
+    case 'MEMORY_TREND':
+    case 'CPU_TREND': {
+      const m = alert.message.match(/^Node (\S+)/)
+      return m ? `node:${m[1]}` : 'node:unknown'
+    }
+    case 'CLBO':
+    case 'POD_NOT_READY':
+    case 'HIGH_POD_MEMORY': {
+      const m = alert.message.match(/^Pod (\S+)/)
+      return m ? `pod:${m[1]}` : 'pod:unknown'
+    }
+    case 'VAULT_TOKEN_ISSUE': {
+      const m = alert.message.match(/^vouch pod (\S+)/)
+      return m ? `pod:${m[1]}` : 'pod:vouch'
+    }
+    case 'REGION_NOT_READY':
+      return 'region:default'
+    default:
+      return 'unknown'
+  }
+}
+
+const HIGH_POD_MEMORY_PCT = 80    // alert when pod uses >80% of its memory limit
+const HIGH_POD_MEMORY_NOLIMT_MIB = 3072  // fallback: alert if no limit set and using >3 GiB
+const CPU_THRESHOLD = 80
+
 export function detectAlerts(
   nodes: NodeStatus[],
   pods: PodStatus[],
   airctlStatusRaw: string,
-  clusterId: string
+  clusterId: string,
+  podTopMap?: Map<string, number>   // namespace/name → memMiB
 ): Alert[] {
   const alerts: Alert[] = []
   const now = Date.now()
@@ -32,10 +65,35 @@ export function detectAlerts(
         detectedAt: now,
       })
     }
+    if (node.cpuUsagePercent !== undefined && node.cpuUsagePercent > CPU_THRESHOLD) {
+      alerts.push({
+        id: randomUUID(),
+        type: 'HIGH_CPU',
+        severity: 'orange',
+        message: `Node ${node.name} CPU usage is ${node.cpuUsagePercent}% (threshold: ${CPU_THRESHOLD}%)`,
+        detectedAt: now,
+      })
+    }
   }
+
+  // Vault token expiry: vouch pods crash when the Vault admin_token expires (PCD-7454)
+  const vouchClbo = pods.filter(
+    (p) => p.name.includes('vouch') && p.status === 'CrashLoopBackOff'
+  )
+  for (const pod of vouchClbo) {
+    alerts.push({
+      id: randomUUID(),
+      type: 'VAULT_TOKEN_ISSUE',
+      severity: 'red',
+      message: `vouch pod ${pod.name} is CrashLoopBackOff — Vault admin_token may have expired (PCD-7454). Check vault pod logs and renew the token.`,
+      detectedAt: now,
+    })
+  }
+  const vouchPodNames = new Set(vouchClbo.map((p) => p.name))
 
   for (const pod of pods) {
     if (SKIP_STATUSES.has(pod.status)) continue
+    if (vouchPodNames.has(pod.name)) continue  // already handled as VAULT_TOKEN_ISSUE
     if (pod.status === 'CrashLoopBackOff') {
       alerts.push({
         id: randomUUID(),
@@ -67,6 +125,41 @@ export function detectAlerts(
       message: 'PCD region is not fully ready — check airctl status',
       detectedAt: now,
     })
+  }
+
+  if (podTopMap) {
+    for (const [key, memMiB] of podTopMap) {
+      const slash = key.indexOf('/')
+      const podName = slash >= 0 ? key.slice(slash + 1) : key
+      const ns = slash >= 0 ? key.slice(0, slash) : 'unknown'
+      const podStatus = pods.find((p) => p.name === podName && p.namespace === ns)
+      const limitMiB = podStatus?.memoryLimitMiB
+      const usedMiB = Math.round(memMiB)
+
+      let shouldAlert = false
+      let memStr = ''
+
+      if (limitMiB) {
+        const pct = (memMiB / limitMiB) * 100
+        if (pct > HIGH_POD_MEMORY_PCT) {
+          shouldAlert = true
+          memStr = `${usedMiB} / ${Math.round(limitMiB)} MiB (${Math.round(pct)}% of limit)`
+        }
+      } else if (memMiB > HIGH_POD_MEMORY_NOLIMT_MIB) {
+        shouldAlert = true
+        memStr = `${usedMiB} MiB (no limit set)`
+      }
+
+      if (shouldAlert) {
+        alerts.push({
+          id: randomUUID(),
+          type: 'HIGH_POD_MEMORY',
+          severity: limitMiB ? 'red' : 'orange',
+          message: `Pod ${podName} in ${ns} using ${memStr}`,
+          detectedAt: now,
+        })
+      }
+    }
   }
 
   return alerts

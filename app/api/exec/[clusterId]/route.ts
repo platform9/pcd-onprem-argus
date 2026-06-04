@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import db from '@/lib/db'
 import { decrypt } from '@/lib/crypto'
-import { runSingleCommand, isCommandAllowed } from '@/lib/ssh'
+import { runSingleCommand, isCommandAllowed, normalizeCommand } from '@/lib/ssh'
 
-if (!process.env.APP_SECRET) {
-  throw new Error('APP_SECRET environment variable is required.')
+function getAppSecret(): string {
+  const secret = process.env.APP_SECRET
+  if (!secret) throw new Error('APP_SECRET environment variable is required')
+  return secret
 }
-const APP_SECRET = process.env.APP_SECRET
 
 type ClusterRow = { id: string; ip: string; ssh_user: string; ssh_key_id: string }
 type KeyRow = { encrypted_key: string }
@@ -39,10 +40,10 @@ export async function POST(
     return NextResponse.json({ error: 'SSH key not found' }, { status: 404 })
   }
 
-  const privateKey = decrypt(keyRow.encrypted_key, APP_SECRET)
+  const privateKey = decrypt(keyRow.encrypted_key, getAppSecret())
 
   try {
-    const result = await runSingleCommand(cluster.ip, cluster.ssh_user, privateKey, command)
+    const result = await runSingleCommand(cluster.ip, cluster.ssh_user, privateKey, normalizeCommand(command))
     return NextResponse.json({ stdout: result.stdout, stderr: result.stderr })
   } catch (err) {
     return NextResponse.json(

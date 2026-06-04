@@ -5,8 +5,8 @@ import './globals.css'
 const inter = Inter({ subsets: ['latin'] })
 
 export const metadata: Metadata = {
-  title: 'PCD Cluster Copilot',
-  description: 'Real-time health monitoring and AI diagnostics for PCD on-prem clusters',
+  title: 'PCD Onprem Argus',
+  description: 'Always watching, always thinking — real-time health monitoring and AI diagnostics for PCD on-prem clusters',
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

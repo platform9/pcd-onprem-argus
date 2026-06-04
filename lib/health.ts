@@ -1,47 +1,74 @@
 import { runCommands, HEALTH_COMMANDS } from './ssh'
-import { parseNodes, parsePods, parseTopNodes } from './kubectl'
+import { parseNodes, parsePods, parseTopNodes, parseTopPods } from './kubectl'
 import { parseAirctlStatus } from './airctl'
 import { detectAlerts } from './alerts'
 import type { ClusterSnapshot } from '@/types'
 
-export async function buildSnapshot(
+async function buildSnapshotFromNode(
   clusterId: string,
   ip: string,
+  sshUser: string,
+  privateKey: string,
+  usingFallback: boolean
+): Promise<ClusterSnapshot> {
+  const now = Date.now()
+  const results = await runCommands(ip, sshUser, privateKey, HEALTH_COMMANDS)
+  const [nodesResult, podsResult, topResult, statusResult, topPodsResult] = results
+
+  const nodes = parseNodes(nodesResult.stdout)
+  const pods = parsePods(podsResult.stdout)
+  const metricsMap = parseTopNodes(topResult.stdout)
+  const podTopMap = parseTopPods(topPodsResult?.stdout ?? '')
+
+  for (const node of nodes) {
+    const m = metricsMap.get(node.name)
+    if (m) {
+      node.memoryUsagePercent = m.memoryPct
+      node.cpuUsagePercent = m.cpuPct
+    }
+  }
+
+  const { raw: airctlStatus } = parseAirctlStatus(statusResult.stdout)
+  const alerts = detectAlerts(nodes, pods, airctlStatus, clusterId, podTopMap)
+
+  return {
+    clusterId,
+    timestamp: now,
+    nodes,
+    pods,
+    alerts,
+    airctlStatus,
+    activeNode: ip,
+    usingFallback,
+    alertHistory: [],
+  }
+}
+
+export async function buildSnapshot(
+  clusterId: string,
+  ips: string[],
   sshUser: string,
   privateKey: string
 ): Promise<ClusterSnapshot> {
   const now = Date.now()
-  try {
-    const results = await runCommands(ip, sshUser, privateKey, HEALTH_COMMANDS)
-    const [nodesResult, podsResult, topResult, statusResult, hostResult] = results
+  const errors: string[] = []
 
-    const nodes = parseNodes(nodesResult.stdout)
-    const pods = parsePods(podsResult.stdout)
-    const memoryMap = parseTopNodes(topResult.stdout)
-
-    // Merge memory usage into nodes
-    for (const node of nodes) {
-      if (memoryMap.has(node.name)) {
-        node.memoryUsagePercent = memoryMap.get(node.name)
-      }
+  for (let i = 0; i < ips.length; i++) {
+    try {
+      return await buildSnapshotFromNode(clusterId, ips[i], sshUser, privateKey, i > 0)
+    } catch (err) {
+      errors.push(`${ips[i]}: ${err instanceof Error ? err.message : 'failed'}`)
     }
+  }
 
-    const { raw: airctlStatus } = parseAirctlStatus(statusResult.stdout)
-    const hostStatus = hostResult.stdout
-
-    const alerts = detectAlerts(nodes, pods, airctlStatus, clusterId)
-
-    return { clusterId, timestamp: now, nodes, pods, alerts, airctlStatus, hostStatus }
-  } catch (err) {
-    return {
-      clusterId,
-      timestamp: now,
-      nodes: [],
-      pods: [],
-      alerts: [],
-      airctlStatus: '',
-      hostStatus: '',
-      connectionError: err instanceof Error ? err.message : 'SSH connection failed',
-    }
+  return {
+    clusterId,
+    timestamp: now,
+    nodes: [],
+    pods: [],
+    alerts: [],
+    airctlStatus: '',
+    connectionError: `All nodes unreachable — ${errors.join(' | ')}`,
+    alertHistory: [],
   }
 }
