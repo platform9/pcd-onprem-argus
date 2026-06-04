@@ -7,6 +7,9 @@ fs.mkdirSync(DATA_DIR, { recursive: true })
 
 const db = new Database(path.join(DATA_DIR, 'copilot.db'))
 
+db.pragma('journal_mode = WAL')
+db.pragma('foreign_keys = ON')
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS ssh_keys (
     id TEXT PRIMARY KEY,
