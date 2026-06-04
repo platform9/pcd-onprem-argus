@@ -40,26 +40,6 @@ export function HealthDashboard({ snapshot, badge, connected }: Props) {
       <Card className="shadow-sm">
         <CardHeader className="px-4 py-2.5 bg-muted/50 border-b rounded-t-xl">
           <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Nodes <span className="ml-1 font-normal normal-case tracking-normal text-foreground">{readyNodes}/{snapshot.nodes.length} Ready</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="px-4 pt-3 pb-3">
-          <div className="space-y-1">
-            {snapshot.nodes.map((n) => (
-              <div key={n.name} className="flex justify-between text-xs">
-                <span className="font-mono">{n.name}</span>
-                <Badge variant={n.ready ? 'default' : 'destructive'} className="text-xs">
-                  {n.ready ? 'Ready' : 'Not Ready'}
-                </Badge>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card className="shadow-sm">
-        <CardHeader className="px-4 py-2.5 bg-muted/50 border-b rounded-t-xl">
-          <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Active Alerts <span className="ml-1 font-normal normal-case tracking-normal text-foreground">{snapshot.alerts.length}</span>
           </CardTitle>
         </CardHeader>
@@ -71,6 +51,55 @@ export function HealthDashboard({ snapshot, badge, connected }: Props) {
           <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Resource History <span className="ml-1 font-normal normal-case tracking-normal text-foreground">24h</span></CardTitle>
         </CardHeader>
         <CardContent className="px-4 pt-3 pb-3"><ResourceHistoryChart clusterId={snapshot.clusterId} /></CardContent>
+      </Card>
+
+      {/* Nodes — moved below Resource History */}
+      <Card className="shadow-sm">
+        <CardHeader className="px-4 py-2.5 bg-muted/50 border-b rounded-t-xl">
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Nodes</CardTitle>
+            <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${readyNodes === snapshot.nodes.length ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+              {readyNodes}/{snapshot.nodes.length} Ready
+            </span>
+          </div>
+        </CardHeader>
+        <CardContent className="px-4 pt-3 pb-3">
+          <div className="space-y-2">
+            {snapshot.nodes.map((n) => {
+              const isReady = n.ready
+              const mem = n.memoryUsagePercent
+              const cpu = n.cpuUsagePercent
+              const memHigh = mem !== undefined && mem > 80
+              const cpuHigh = cpu !== undefined && cpu > 80
+              return (
+                <div key={n.name} className={`rounded-lg border px-3 py-2.5 ${isReady ? 'border-border bg-card' : 'border-red-200 bg-red-50'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`h-2 w-2 rounded-full shrink-0 ${isReady ? 'bg-green-500' : 'bg-red-500'}`} />
+                      <span className="text-xs font-mono font-medium truncate">{n.name}</span>
+                      {n.ip && <span className="text-[10px] text-muted-foreground hidden sm:inline">{n.ip}</span>}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {mem !== undefined && (
+                        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${memHigh ? 'bg-orange-100 text-orange-700' : 'bg-muted text-muted-foreground'}`}>
+                          MEM {mem}%
+                        </span>
+                      )}
+                      {cpu !== undefined && (
+                        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${cpuHigh ? 'bg-orange-100 text-orange-700' : 'bg-muted text-muted-foreground'}`}>
+                          CPU {cpu}%
+                        </span>
+                      )}
+                      <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${isReady ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                        {isReady ? 'Ready' : 'Not Ready'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </CardContent>
       </Card>
 
       <Card className="shadow-sm">
