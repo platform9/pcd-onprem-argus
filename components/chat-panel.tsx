@@ -204,7 +204,7 @@ export function ChatPanel({ clusterId, snapshot }: { clusterId: string; snapshot
       {/* Header */}
       <div className="p-3 border-b bg-muted/30 flex items-center justify-between shrink-0">
         <div>
-          <p className="font-semibold text-sm">Sherlock</p>
+          <p className="font-semibold text-sm">Argus AI</p>
           <p className="text-xs text-muted-foreground">Powered by Claude · knows your cluster state</p>
         </div>
         <div className="flex items-center gap-2">

@@ -312,8 +312,8 @@ export default function SettingsPage() {
               <p className="text-xs text-muted-foreground mb-3">Powers the AI diagnostics. Stored in your browser only — never sent to the server.</p>
               <Input
                 type="password"
-                placeholder="sk-ant-api03-..."
-                value={keyInput || claudeKey}
+                placeholder={claudeKey ? '••••••••  (key saved — paste to replace)' : 'sk-ant-api03-...'}
+                value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value)}
                 className="font-mono text-sm"
               />
