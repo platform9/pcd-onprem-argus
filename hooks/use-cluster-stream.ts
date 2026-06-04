@@ -18,25 +18,25 @@ export function useClusterStream(clusterId: string) {
   const esRef = useRef<EventSource | null>(null)
 
   useEffect(() => {
-    const es = new EventSource(`/api/stream/${clusterId}`)
-    esRef.current = es
+    const connect = () => {
+      const es = new EventSource(`/api/stream/${clusterId}`)
+      esRef.current = es
 
-    es.onopen = () => setConnected(true)
-    es.onmessage = (e) => {
-      const snap: ClusterSnapshot = JSON.parse(e.data)
-      setSnapshot(snap)
-      setBadge(getBadgeFromSnapshot(snap))
-    }
-    es.onerror = () => {
-      setConnected(false)
-      es.close()
-      // Reconnect after 5s
-      setTimeout(() => {
-        esRef.current = new EventSource(`/api/stream/${clusterId}`)
-      }, 5000)
+      es.onopen = () => setConnected(true)
+      es.onmessage = (e) => {
+        const snap: ClusterSnapshot = JSON.parse(e.data)
+        setSnapshot(snap)
+        setBadge(getBadgeFromSnapshot(snap))
+      }
+      es.onerror = () => {
+        setConnected(false)
+        es.close()
+        setTimeout(connect, 5000)
+      }
     }
 
-    return () => es.close()
+    connect()
+    return () => esRef.current?.close()
   }, [clusterId])
 
   return { snapshot, badge, connected }
