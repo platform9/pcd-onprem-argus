@@ -59,7 +59,7 @@ export function detectAlerts(
     airctlStatusRaw.includes('Ready') &&
     !airctlStatusRaw.includes('Not Ready') &&
     airctlStatusRaw !== 'AIRCTL_ERROR'
-  if (!isRegionReady && airctlStatusRaw !== 'AIRCTL_ERROR') {
+  if (!isRegionReady && airctlStatusRaw !== 'AIRCTL_ERROR' && airctlStatusRaw !== '') {
     alerts.push({
       id: randomUUID(),
       type: 'REGION_NOT_READY',
