@@ -111,6 +111,15 @@ export function detectAlerts(
         detectedAt: now,
       })
     }
+    if (pod.lastOOMKilled) {
+      alerts.push({
+        id: randomUUID(),
+        type: 'OOM_KILLED',
+        severity: 'red',
+        message: `Pod ${pod.name} in ${pod.namespace} was OOMKilled (restarts: ${pod.restarts}) — memory limit exceeded`,
+        detectedAt: now,
+      })
+    }
   }
 
   const isRegionReady =

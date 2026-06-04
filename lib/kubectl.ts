@@ -46,6 +46,9 @@ export function parsePods(podsJson: string): PodStatus[] {
         (sum: number, c: any) => sum + (c.restartCount ?? 0),
         0
       ) ?? 0
+      const lastOOMKilled = pod.status?.containerStatuses?.some(
+        (c: any) => c.lastState?.terminated?.reason === 'OOMKilled'
+      ) ?? false
       const startTime = pod.metadata?.creationTimestamp
         ? Math.floor((Date.now() - new Date(pod.metadata.creationTimestamp).getTime()) / 60000)
         : 0
@@ -65,6 +68,7 @@ export function parsePods(podsJson: string): PodStatus[] {
         restarts,
         age,
         memoryLimitMiB,
+        lastOOMKilled: lastOOMKilled || undefined,
       }
     })
   } catch {

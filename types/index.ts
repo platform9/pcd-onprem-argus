@@ -31,9 +31,10 @@ export type PodStatus = {
   restarts: number
   age: string
   memoryLimitMiB?: number  // sum of container memory limits from spec
+  lastOOMKilled?: boolean  // true if any container's lastState was OOMKilled
 }
 
-export type AlertType = 'CLBO' | 'NODE_NOT_READY' | 'HIGH_MEMORY' | 'REGION_NOT_READY' | 'POD_NOT_READY' | 'VAULT_TOKEN_ISSUE' | 'HIGH_CPU' | 'HIGH_DISK' | 'MEMORY_TREND' | 'CPU_TREND' | 'HIGH_POD_MEMORY'
+export type AlertType = 'CLBO' | 'NODE_NOT_READY' | 'HIGH_MEMORY' | 'REGION_NOT_READY' | 'POD_NOT_READY' | 'VAULT_TOKEN_ISSUE' | 'HIGH_CPU' | 'HIGH_DISK' | 'MEMORY_TREND' | 'CPU_TREND' | 'HIGH_POD_MEMORY' | 'OOM_KILLED'
 
 export type Alert = {
   id: string
