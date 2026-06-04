@@ -19,6 +19,28 @@ export function ChatPanel({ clusterId, snapshot }: { clusterId: string; snapshot
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
 
+  const appendText = (text: string, accumulated: { value: string }) => {
+    accumulated.value += text
+    const t = accumulated.value
+    setMessages((prev) => {
+      const updated = [...prev]
+      updated[updated.length - 1] = { role: 'assistant', content: t }
+      return updated
+    })
+  }
+
+  const drainStream = async (reader: ReadableStreamDefaultReader<Uint8Array>, onLine: (line: string) => Promise<void>) => {
+    const decoder = new TextDecoder()
+    let buf = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const lines = (buf + decoder.decode(value)).split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) await onLine(line)
+    }
+  }
+
   const send = async () => {
     if (!input.trim() || !claudeKey || !snapshot) return
     const userMsg: Message = { role: 'user', content: input }
@@ -27,6 +49,7 @@ export function ChatPanel({ clusterId, snapshot }: { clusterId: string; snapshot
     setLoading(true)
 
     const allMessages = [...messages, userMsg].map((m) => ({ role: m.role, content: m.content }))
+    const assistantText = { value: '' }
 
     try {
       const res = await fetch('/api/chat', {
@@ -34,66 +57,49 @@ export function ChatPanel({ clusterId, snapshot }: { clusterId: string; snapshot
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: allMessages, snapshot, claudeApiKey: claudeKey }),
       })
-
-      const reader = res.body?.getReader()
-      const decoder = new TextDecoder()
-      let assistantText = ''
+      if (!res.body) throw new Error('No response body from /api/chat')
 
       setMessages((prev) => [...prev, { role: 'assistant', content: '' }])
 
-      while (reader) {
-        const { done, value } = await reader.read()
-        if (done) break
-        const chunk = decoder.decode(value)
-        for (const line of chunk.split('\n')) {
-          if (!line.startsWith('data: ')) continue
-          const event = JSON.parse(line.slice(6))
-          if (event.type === 'text') {
-            assistantText += event.text
-            setMessages((prev) => {
-              const updated = [...prev]
-              updated[updated.length - 1] = { role: 'assistant', content: assistantText }
-              return updated
-            })
-          } else if (event.type === 'need_tool_result') {
-            // Execute command and re-call chat with result
-            const execRes = await fetch(`/api/exec/${clusterId}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ command: event.command }),
-            })
-            const execData = await execRes.json()
-            const toolResultMessages = [
-              ...allMessages,
-              { role: 'assistant' as const, content: [{ type: 'tool_use', id: event.toolUseId, name: 'run_command', input: { command: event.command } }] },
-              { role: 'user' as const, content: [{ type: 'tool_result', tool_use_id: event.toolUseId, content: execData.stdout || execData.error }] },
-            ]
-            const res2 = await fetch('/api/chat', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ messages: toolResultMessages, snapshot, claudeApiKey: claudeKey }),
-            })
-            const reader2 = res2.body?.getReader()
-            while (reader2) {
-              const { done, value } = await reader2.read()
-              if (done) break
-              const chunk = decoder.decode(value)
-              for (const line of chunk.split('\n')) {
-                if (!line.startsWith('data: ')) continue
-                const event2 = JSON.parse(line.slice(6))
-                if (event2.type === 'text') {
-                  assistantText += event2.text
-                  setMessages((prev) => {
-                    const updated = [...prev]
-                    updated[updated.length - 1] = { role: 'assistant', content: assistantText }
-                    return updated
-                  })
-                }
-              }
-            }
-          }
+      await drainStream(res.body.getReader(), async (line) => {
+        if (!line.startsWith('data: ')) return
+        let event: { type: string; text?: string; toolUseId?: string; command?: string; message?: string }
+        try { event = JSON.parse(line.slice(6)) } catch { return }
+
+        if (event.type === 'text' && event.text) {
+          appendText(event.text, assistantText)
+        } else if (event.type === 'error' && event.message) {
+          appendText(`\n[Error: ${event.message}]`, assistantText)
+        } else if (event.type === 'need_tool_result' && event.toolUseId && event.command) {
+          const execRes = await fetch(`/api/exec/${clusterId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: event.command }),
+          })
+          if (!execRes.ok) throw new Error(`Command execution failed (${execRes.status})`)
+          const execData = await execRes.json()
+          const toolResultMessages = [
+            ...allMessages,
+            { role: 'assistant' as const, content: [{ type: 'tool_use', id: event.toolUseId, name: 'run_command', input: { command: event.command } }] },
+            { role: 'user' as const, content: [{ type: 'tool_result', tool_use_id: event.toolUseId, content: execData.stdout || execData.error || '' }] },
+          ]
+          const res2 = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ messages: toolResultMessages, snapshot, claudeApiKey: claudeKey }),
+          })
+          if (!res2.body) throw new Error('No response body from follow-up /api/chat')
+          await drainStream(res2.body.getReader(), async (line2) => {
+            if (!line2.startsWith('data: ')) return
+            try {
+              const ev2 = JSON.parse(line2.slice(6))
+              if (ev2.type === 'text' && ev2.text) appendText(ev2.text, assistantText)
+            } catch { /* skip malformed */ }
+          })
         }
-      }
+      })
+    } catch (err) {
+      setMessages((prev) => [...prev, { role: 'assistant', content: `Error: ${err instanceof Error ? err.message : 'Unknown error'}` }])
     } finally {
       setLoading(false)
     }
