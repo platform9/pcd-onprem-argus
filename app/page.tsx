@@ -30,14 +30,13 @@ function rowToClusterWithHealth(row: ClusterRow): ClusterWithHealth {
 export default function DashboardPage() {
   const [clusters, setClusters] = useState<ClusterWithHealth[]>([])
   const [sshKeys, setSshKeys] = useState<{ id: string; name: string }[]>([])
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    fetch('/api/clusters')
-      .then((r) => r.json())
-      .then((data: ClusterRow[]) => setClusters(data.map(rowToClusterWithHealth)))
-    fetch('/api/keys')
-      .then((r) => r.json())
-      .then(setSshKeys)
+    Promise.all([
+      fetch('/api/clusters').then((r) => r.json()).then((data: ClusterRow[]) => setClusters(data.map(rowToClusterWithHealth))).catch(() => {}),
+      fetch('/api/keys').then((r) => r.json()).then(setSshKeys).catch(() => {}),
+    ]).finally(() => setLoading(false))
   }, [])
 
   const handleAdd = async (data: { name: string; ip: string; sshUser: string; sshKeyId: string }) => {
@@ -46,6 +45,7 @@ export default function DashboardPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     })
+    if (!res.ok) throw new Error(`Failed to add cluster (${res.status})`)
     const newCluster: { id: string; name: string; ip: string } = await res.json()
     setClusters((prev) => [
       ...prev,
@@ -62,8 +62,10 @@ export default function DashboardPage() {
   }
 
   const handleDelete = async (id: string) => {
-    await fetch(`/api/clusters/${id}`, { method: 'DELETE' })
-    setClusters((prev) => prev.filter((c) => c.id !== id))
+    const res = await fetch(`/api/clusters/${id}`, { method: 'DELETE' })
+    if (res.ok) {
+      setClusters((prev) => prev.filter((c) => c.id !== id))
+    }
   }
 
   return (
@@ -78,7 +80,11 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {clusters.length === 0 ? (
+      {loading ? (
+        <div className="text-center py-20 text-muted-foreground">
+          <p className="text-sm">Loading clusters...</p>
+        </div>
+      ) : clusters.length === 0 ? (
         <div className="text-center py-20 text-muted-foreground">
           <p className="text-lg">No clusters yet.</p>
           <p className="text-sm mt-2">Add a cluster to start monitoring.</p>

@@ -23,10 +23,13 @@ export function AddClusterModal({ sshKeys, onAdd }: Props) {
   const handleAdd = async () => {
     if (!name || !ip || !sshKeyId) return
     setAdding(true)
-    await onAdd({ name, ip, sshUser, sshKeyId })
-    setName(''); setIp(''); setSshUser('ubuntu'); setSshKeyId('')
-    setAdding(false)
-    setOpen(false)
+    try {
+      await onAdd({ name, ip, sshUser, sshKeyId })
+      setName(''); setIp(''); setSshUser('ubuntu'); setSshKeyId('')
+      setOpen(false)
+    } finally {
+      setAdding(false)
+    }
   }
 
   return (
