@@ -41,6 +41,13 @@ export async function POST(
 
   const privateKey = decrypt(keyRow.encrypted_key, APP_SECRET)
 
-  const result = await runSingleCommand(cluster.ip, cluster.ssh_user, privateKey, command)
-  return NextResponse.json({ stdout: result.stdout, stderr: result.stderr })
+  try {
+    const result = await runSingleCommand(cluster.ip, cluster.ssh_user, privateKey, command)
+    return NextResponse.json({ stdout: result.stdout, stderr: result.stderr })
+  } catch (err) {
+    return NextResponse.json(
+      { error: 'SSH command failed', detail: err instanceof Error ? err.message : String(err) },
+      { status: 502 }
+    )
+  }
 }

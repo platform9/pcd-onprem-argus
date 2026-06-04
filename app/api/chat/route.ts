@@ -27,10 +27,29 @@ You have access to a run_command tool to fetch additional data from the cluster.
 Always ground your answers in the cluster snapshot and command output — do not speculate.`
 
 export async function POST(req: NextRequest) {
-  const { messages, snapshot, claudeApiKey } = (await req.json()) as {
-    messages: Anthropic.MessageParam[]
-    snapshot: ClusterSnapshot
-    claudeApiKey: string
+  let messages: Anthropic.MessageParam[]
+  let snapshot: ClusterSnapshot
+  let claudeApiKey: string
+  try {
+    const body = (await req.json()) as {
+      messages: Anthropic.MessageParam[]
+      snapshot: ClusterSnapshot
+      claudeApiKey: string
+    }
+    messages = body.messages
+    snapshot = body.snapshot
+    claudeApiKey = body.claudeApiKey
+    if (!messages || !snapshot || !claudeApiKey) {
+      return new Response(JSON.stringify({ error: 'messages, snapshot, and claudeApiKey required' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+  } catch {
+    return new Response(JSON.stringify({ error: 'Invalid JSON body' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    })
   }
 
   const client = new Anthropic({ apiKey: claudeApiKey })
@@ -86,13 +105,12 @@ ${snapshot.connectionError ? `- CONNECTION ERROR: ${snapshot.connectionError}` :
           const toolUseBlock = response.content.find((b) => b.type === 'tool_use')
           if (toolUseBlock && toolUseBlock.type === 'tool_use') {
             send({ type: 'tool_call', name: toolUseBlock.name, input: toolUseBlock.input })
-
-            // Signal frontend to execute the command
+            // Signal frontend to execute the command and re-call /api/chat with tool_result appended
             controller.enqueue(
               encoder.encode(`data: ${JSON.stringify({ type: 'need_tool_result', toolUseId: toolUseBlock.id, command: (toolUseBlock.input as { command: string }).command })}\n\n`)
             )
-            // Frontend will POST tool result back — for simplicity, we end stream here
-            // and let frontend re-call /api/chat with tool_result appended
+          } else {
+            send({ type: 'error', message: 'tool_use stop reason but no tool_use block found' })
           }
           controller.close()
           return
@@ -108,7 +126,12 @@ ${snapshot.connectionError ? `- CONNECTION ERROR: ${snapshot.connectionError}` :
         controller.close()
       }
 
-      await runTurn()
+      try {
+        await runTurn()
+      } catch (err) {
+        send({ type: 'error', message: err instanceof Error ? err.message : 'Unknown error' })
+        controller.close()
+      }
     },
   })
 
