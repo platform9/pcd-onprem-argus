@@ -19,9 +19,13 @@ export default function SettingsPage() {
   const [keyName, setKeyName] = useState('')
   const [keyContent, setKeyContent] = useState('')
   const [uploading, setUploading] = useState(false)
+  const [keyError, setKeyError] = useState('')
 
   useEffect(() => {
-    fetch('/api/keys').then((r) => r.json()).then(setSshKeys)
+    fetch('/api/keys')
+      .then((r) => r.json())
+      .then(setSshKeys)
+      .catch(() => setKeyError('Failed to load SSH keys'))
   }, [])
 
   const saveClaudeKey = () => {
@@ -31,22 +35,41 @@ export default function SettingsPage() {
   }
 
   const uploadKey = async () => {
-    if (!keyName || !keyContent) return
+    if (!keyName || !keyContent || uploading) return
     setUploading(true)
-    await fetch('/api/keys', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: keyName, privateKey: keyContent }),
-    })
-    const updated = await fetch('/api/keys').then((r) => r.json())
-    setSshKeys(updated)
-    setKeyName('')
-    setKeyContent('')
-    setUploading(false)
+    setKeyError('')
+    try {
+      const res = await fetch('/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: keyName, privateKey: keyContent }),
+      })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        setKeyError(err.error ?? `Failed to save key (${res.status})`)
+        return
+      }
+      const updated = await fetch('/api/keys').then((r) => r.json())
+      setSshKeys(updated)
+      setKeyName('')
+      setKeyContent('')
+    } catch {
+      setKeyError('Network error — could not save key')
+    } finally {
+      setUploading(false)
+    }
   }
 
   const deleteKey = async (id: string) => {
-    await fetch(`/api/keys/${id}`, { method: 'DELETE' })
+    const res = await fetch(`/api/keys/${id}`, { method: 'DELETE' })
+    if (res.status === 409) {
+      setKeyError('Cannot delete: this key is in use by one or more clusters')
+      return
+    }
+    if (!res.ok) {
+      setKeyError(`Failed to delete key (${res.status})`)
+      return
+    }
     setSshKeys((prev) => prev.filter((k) => k.id !== id))
   }
 
@@ -100,8 +123,9 @@ export default function SettingsPage() {
             </Button>
           </div>
           <Separator />
+          {keyError && <p className="text-sm text-destructive">{keyError}</p>}
           <div className="space-y-2">
-            {sshKeys.length === 0 && <p className="text-sm text-muted-foreground">No keys saved yet.</p>}
+            {sshKeys.length === 0 && !keyError && <p className="text-sm text-muted-foreground">No keys saved yet.</p>}
             {sshKeys.map((k) => (
               <div key={k.id} className="flex items-center justify-between">
                 <span className="text-sm font-medium">{k.name}</span>
