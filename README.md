@@ -1,36 +1,44 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PCD Onprem Argus
+
+> Most monitoring tools tell you something broke. Argus tells you why. It watches your PCD cluster around the clock, catches failures before they escalate, and when things go wrong — digs through the logs, connects the dots, and comes back with a fix. Not a dashboard. A detective.
+
+Real-time health monitoring and AI diagnostics for Platform9 PCD on-prem clusters.
+
+---
 
 ## Getting Started
 
-First, run the development server:
+**1. Configure and start**
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.local.example .env.local   # set APP_SECRET to any long random string
+docker compose up -d
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+**2. Open and add your cluster**
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Go to `http://localhost:3000` → Settings → add your SSH key → back to dashboard → Add Cluster.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+**3. Start watching**
 
-## Learn More
+Argus connects, starts streaming health, and the AI chat is ready to diagnose anything you throw at it.
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## What It Does
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- **Live cluster health** — nodes, pods, airctl region status, streamed every 30 seconds
+- **11 alert types** — crash loops, OOM, node failures, disk pressure, Vault token expiry, trend detection
+- **AI diagnostics** — ask in plain English; Claude SSHes in, reads logs, and comes back with a root cause and fix
+- **Resource history** — memory, CPU, disk sparklines per node with 1h–24h time windows
+- **Pod inspection** — click any pod for live Events, Describe, or Logs output
+- **Notifications** — Slack webhook and email alerts when incidents fire
+- **Support bundle** — one-click `airctl gen-support-bundle` with progress streaming
 
-## Deploy on Vercel
+---
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Requirements
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Docker
+- SSH access to the PCD cluster (primary node IP + private key)
+- A Claude API key ([get one here](https://console.anthropic.com))
