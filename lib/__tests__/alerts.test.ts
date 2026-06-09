@@ -6,9 +6,11 @@ const healthyNode: NodeStatus = { name: '10.0.0.1', ready: true, roles: ['master
 const unhealthyNode: NodeStatus = { name: '10.0.0.2', ready: false, roles: ['master'] }
 const highMemNode: NodeStatus = { name: '10.0.0.3', ready: true, roles: ['master'], memoryUsagePercent: 90 }
 
-const runningPod: PodStatus = { name: 'nova-api-abc', namespace: 'pnq', ready: '2/2', status: 'Running', restarts: 0, age: '5d' }
-const clboPod: PodStatus = { name: 'resmgr-xyz', namespace: 'pnq', ready: '0/1', status: 'CrashLoopBackOff', restarts: 12, age: '10m' }
-const pendingPod: PodStatus = { name: 'glance-abc', namespace: 'pnq', ready: '0/1', status: 'Pending', restarts: 0, age: '10m' }
+const runningPod: PodStatus = { name: 'nova-api-abc', namespace: 'pnq', ready: '2/2', status: 'Running', restarts: 0, age: '5d', ageMinutes: 7200 }
+const clboPod: PodStatus = { name: 'resmgr-xyz', namespace: 'pnq', ready: '0/1', status: 'CrashLoopBackOff', restarts: 12, age: '10m', ageMinutes: 10 }
+const pendingPod: PodStatus = { name: 'glance-abc', namespace: 'pnq', ready: '0/1', status: 'Pending', restarts: 0, age: '10m', ageMinutes: 10 }
+const degradedPod: PodStatus = { name: 'resmgr-abc', namespace: 'pnq', ready: '6/7', status: 'Running', restarts: 0, age: '10m', ageMinutes: 10 }
+const newDegradedPod: PodStatus = { name: 'resmgr-new', namespace: 'pnq', ready: '1/7', status: 'Running', restarts: 0, age: '2m', ageMinutes: 2 }
 
 describe('detectAlerts', () => {
   it('returns no alerts for healthy cluster', () => {
@@ -43,6 +45,17 @@ describe('detectAlerts', () => {
     const alerts = detectAlerts([healthyNode], [pendingPod], 'Ready', 'clusterId')
     expect(alerts.some((a) => a.type === 'POD_NOT_READY')).toBe(true)
     expect(alerts.find((a) => a.type === 'POD_NOT_READY')?.severity).toBe('orange')
+  })
+
+  it('detects Running pod with not-all-containers-ready as POD_DEGRADED', () => {
+    const alerts = detectAlerts([healthyNode], [degradedPod], 'Ready', 'clusterId')
+    expect(alerts.some((a) => a.type === 'POD_DEGRADED')).toBe(true)
+    expect(alerts.find((a) => a.type === 'POD_DEGRADED')?.severity).toBe('orange')
+  })
+
+  it('does not fire POD_DEGRADED for pods under 5 minutes old', () => {
+    const alerts = detectAlerts([healthyNode], [newDegradedPod], 'Ready', 'clusterId')
+    expect(alerts.some((a) => a.type === 'POD_DEGRADED')).toBe(false)
   })
 })
 

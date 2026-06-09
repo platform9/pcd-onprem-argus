@@ -3,9 +3,10 @@ import Anthropic from '@anthropic-ai/sdk'
 import db from '@/lib/db'
 import { decrypt } from '@/lib/crypto'
 import { runSingleCommand, isCommandAllowed, normalizeCommand } from '@/lib/ssh'
+import { selectHermioneSkills } from '@/lib/hermione-skills'
 import type { ClusterSnapshot } from '@/types'
 
-const DEFAULT_MAX_TOOL_ROUNDS = 10
+const DEFAULT_MAX_TOOL_ROUNDS = 5
 
 const PCD_SYSTEM_PROMPT = `You are PCD Onprem Argus, an AI assistant specialized in diagnosing Platform9 PCD (Private Cloud Director) on-prem Kubernetes clusters.
 
@@ -137,16 +138,43 @@ ${snapshot.connectionError ? `- CONNECTION ERROR: ${snapshot.connectionError}` :
       }
 
       try {
-        let currentMessages: Anthropic.MessageParam[] = [...messages]
+        // Truncate large tool_result blocks from previous turns to avoid token overflow
+        const MAX_TOOL_RESULT_CHARS = 12000
+        const truncateMessages = (msgs: Anthropic.MessageParam[]): Anthropic.MessageParam[] =>
+          msgs.map((m) => {
+            if (m.role !== 'user' || !Array.isArray(m.content)) return m
+            const content = m.content.map((block) => {
+              if (block.type !== 'tool_result' || typeof block.content !== 'string') return block
+              if (block.content.length <= MAX_TOOL_RESULT_CHARS) return block
+              return {
+                ...block,
+                content: block.content.slice(0, MAX_TOOL_RESULT_CHARS) +
+                  `\n... [truncated ${block.content.length - MAX_TOOL_RESULT_CHARS} chars]`,
+              }
+            })
+            return { ...m, content }
+          })
+
+        let currentMessages: Anthropic.MessageParam[] = truncateMessages([...messages])
         let rounds = 0
+
+        // Hermione skills selected once for the whole conversation turn (not re-computed per tool round)
+        const lastUserMessage = currentMessages.findLast((m) => m.role === 'user')
+        const lastUserText = Array.isArray(lastUserMessage?.content)
+          ? lastUserMessage.content.filter((b): b is Anthropic.TextBlockParam => b.type === 'text').map((b) => b.text).join(' ')
+          : (lastUserMessage?.content as string | undefined) ?? ''
+        const hermioneContext = selectHermioneSkills(snapshot, lastUserText)
+        const baseSystem = `${PCD_SYSTEM_PROMPT}\n\n${snapshotContext}${hermioneContext}`
 
         while (rounds < maxToolRounds) {
           rounds++
-
+          const isToolRound = rounds > 1
           const response = await client.messages.create({
             model: 'claude-sonnet-4-6',
-            max_tokens: 2048,
-            system: `${PCD_SYSTEM_PROMPT}\n\n${snapshotContext}`,
+            // Tool-use rounds only need enough tokens to emit the next tool call
+            max_tokens: isToolRound ? 1024 : 2048,
+            // Drop Hermione skills from system prompt on tool-use rounds (already in context via round 1)
+            system: isToolRound ? `${PCD_SYSTEM_PROMPT}\n\n${snapshotContext}` : baseSystem,
             tools,
             messages: currentMessages,
             stream: false,
@@ -172,7 +200,10 @@ ${snapshot.connectionError ? `- CONNECTION ERROR: ${snapshot.connectionError}` :
                 continue
               }
               send({ type: 'tool_call', command, round: rounds })
-              const output = await runCommandOnCluster(command)
+              const rawOutput = await runCommandOnCluster(command)
+              const output = rawOutput.length > MAX_TOOL_RESULT_CHARS
+                ? rawOutput.slice(0, MAX_TOOL_RESULT_CHARS) + `\n... [truncated ${rawOutput.length - MAX_TOOL_RESULT_CHARS} chars]`
+                : rawOutput
               toolResults.push({ type: 'tool_result', tool_use_id: toolBlock.id, content: output })
             }
 

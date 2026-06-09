@@ -67,6 +67,7 @@ export function parsePods(podsJson: string): PodStatus[] {
         status,
         restarts,
         age,
+        ageMinutes: startTime,
         memoryLimitMiB,
         lastOOMKilled: lastOOMKilled || undefined,
       }

@@ -17,6 +17,7 @@ export function deriveEntity(alert: Alert): string {
     }
     case 'CLBO':
     case 'POD_NOT_READY':
+    case 'POD_DEGRADED':
     case 'HIGH_POD_MEMORY': {
       const m = alert.message.match(/^Pod (\S+)/)
       return m ? `pod:${m[1]}` : 'pod:unknown'
@@ -110,6 +111,17 @@ export function detectAlerts(
         message: `Pod ${pod.name} in ${pod.namespace} is ${pod.status}`,
         detectedAt: now,
       })
+    } else if (pod.status === 'Running' && pod.ageMinutes > 5) {
+      const [ready, total] = pod.ready.split('/').map(Number)
+      if (!isNaN(ready) && !isNaN(total) && total > 0 && ready < total) {
+        alerts.push({
+          id: randomUUID(),
+          type: 'POD_DEGRADED',
+          severity: 'orange',
+          message: `Pod ${pod.name} in ${pod.namespace} is Running but only ${pod.ready} containers ready`,
+          detectedAt: now,
+        })
+      }
     }
     if (pod.lastOOMKilled) {
       alerts.push({
